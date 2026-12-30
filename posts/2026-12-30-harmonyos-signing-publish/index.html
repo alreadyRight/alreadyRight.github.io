@@ -1,0 +1,155 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="Astro v7.5.5"><title>鸿蒙上架从签名到 .app：我踩穿的 8 个坑 | alreadyRight</title><meta name="description" content="个人开发者用 DevEco Studio 打 HarmonyOS 发布包的完整复盘：CSR/cer/p7b 匹配、IDE 加密密码串、版本号对齐、HAP 与 APP 的区别、Upload Product 灰掉的两种根因，附可直接用的命令和发版前检查清单。"><meta property="og:type" content="website"><meta property="og:title" content="鸿蒙上架从签名到 .app：我踩穿的 8 个坑 | alreadyRight"><meta property="og:description" content="个人开发者用 DevEco Studio 打 HarmonyOS 发布包的完整复盘：CSR/cer/p7b 匹配、IDE 加密密码串、版本号对齐、HAP 与 APP 的区别、Upload Product 灰掉的两种根因，附可直接用的命令和发版前检查清单。"><meta property="og:url" content="https://alreadyright.github.io/posts/2026-12-30-harmonyos-signing-publish/"><link rel="canonical" href="https://alreadyright.github.io/posts/2026-12-30-harmonyos-signing-publish/"><style>:root{color-scheme:light dark;--bg:#14171c;--fg:#e6e8ec;--muted:#9aa3b0;--border:#2b303a;--accent:#4a9eff}@media (prefers-color-scheme:light){:root{--bg:#fafbfc;--fg:#1c2026;--muted:#626b78;--border:#e2e6ec;--accent:#1668dc}}*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);margin:0;font:16px/1.7 -apple-system,BlinkMacSystemFont,PingFang SC,Microsoft YaHei,sans-serif}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}.site-header,footer{border-bottom:1px solid var(--border);justify-content:space-between;align-items:center;max-width:760px;margin:0 auto;padding:24px 20px;display:flex}.brand{color:var(--fg);font-size:18px;font-weight:600}nav{gap:20px;font-size:14px;display:flex}main{max-width:760px;margin:0 auto;padding:32px 20px 64px}footer{border-bottom:0;border-top:1px solid var(--border);color:var(--muted);font-size:13px}h1{margin:0 0 8px;font-size:28px;line-height:1.35}.meta{color:var(--muted);font-size:14px}.post-list{margin:24px 0 0;padding:0;list-style:none}.post-list li{border-bottom:1px solid var(--border);padding:16px 0}.post-list h2{margin:0 0 6px;font-size:18px}.post-list h2 a{color:var(--fg)}.tags{flex-wrap:wrap;gap:8px;margin-top:8px;display:flex}.tag{color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:1px 8px;font-size:12px}.prose img{max-width:100%;height:auto}.prose h2{border-top:1px solid var(--border);margin:40px 0 14px;padding-top:12px;font-size:21px;line-height:1.4}.prose h3{margin:28px 0 10px;font-size:17px}.prose p,.prose li,.prose td{overflow-wrap:anywhere}.prose blockquote{border-left:3px solid var(--accent);color:var(--muted);margin:20px 0;padding:4px 16px}.prose blockquote p{margin:10px 0}.prose pre{border:1px solid var(--border);background:#7f7f7f14;border-radius:8px;padding:16px;line-height:1.55;overflow-x:auto}.prose code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em}.prose :not(pre)>code{background:#7f7f7f1f;border-radius:4px;padding:1px 5px}.prose table{border-collapse:collapse;width:100%;margin:20px 0;font-size:14px}.prose th,.prose td{border:1px solid var(--border);text-align:left;padding:8px 10px}.prose th{background:#7f7f7f14}.prose ul,.prose ol{padding-left:22px}.prose li{margin:6px 0}.prose li:has(>input[type=checkbox]){margin-left:-20px;list-style:none}.entry-actions{border-top:1px solid var(--border);gap:16px;margin-top:32px;padding-top:16px;font-size:14px;display:flex}
+</style></head><body><header class="site-header"><a href="/" class="brand">alreadyRight</a><nav><a href="/">首页</a><a href="/archives/">归档</a></nav></header><main><article class="prose"><h1>鸿蒙上架从签名到 .app：我踩穿的 8 个坑</h1><div class="meta">2026-12-30<div class="tags"><span class="tag">HarmonyOS</span><span class="tag">鸿蒙</span><span class="tag">上架</span><span class="tag">签名</span><span class="tag">DevEco</span></div></div><p>一个个人开发者把鸿蒙 App 从「本地能跑」推到「能上传 AGC」的过程，真正耗时间的不是写代码，是签名。</p>
+<p>我前后在这条链上卡了整整两天：证书放错、密码串解析不出、版本号和 Profile 对不上、IDE 的 Upload Product 一直是灰的、明明打了 release 包却装不上手机。事后回头看，这些坑几乎全是**「IDE 替你做了一半、又不告诉你另一半」**造成的。</p>
+<p>这篇把每一步的命令、报错和根因摊开写，目标是：你照着走，能打出一份 <code>hap-sign-tool verify-app</code> 通过、AGC 能收的 <code>.app</code>。</p>
+<p>环境：macOS + DevEco Studio 26（API 26，compatibleSdkVersion 6.0.2(22)），命令行用 DevEco 自带工具链，不依赖全局变量。</p>
+<h2 id="先看清整条链路">先看清整条链路</h2>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>定死包名 bundleName</span></span>
+<span class="line"><span>  └─ keytool 生成 .p12 + .csr</span></span>
+<span class="line"><span>       └─ 拿 .csr 去 AGC 申请发布证书 .cer 与发布 Profile .p7b</span></span>
+<span class="line"><span>            └─ 核对 cer / p12 公钥指纹、p7b 里的包名与版本号</span></span>
+<span class="line"><span>                 └─ 配置 build-profile.json5 的 signingConfigs（两套：default 调试 / release 发布）</span></span>
+<span class="line"><span>                      ├─ hvigorw assembleHap  → 调试装真机 / 验证签名</span></span>
+<span class="line"><span>                      └─ hvigorw assembleApp  → 打 .app 上传 AGC</span></span></code></pre>
+<p>关键认知先立住：<strong>HAP 是应用安装包，APP 才是上架包</strong>。AGC 上传窗口要的是 <code>.app</code>，只打 HAP 的话那个列表永远是空的。另外，<strong>发布证书签的包不能装机调试</strong>，调试 Profile 里带设备 UDID，两者必须分开配。</p>
+<h2 id="坑-1包名没定死后面全部返工">坑 1：包名没定死，后面全部返工</h2>
+<p>生成 CSR 之前第一件事是把 <code>AppScope/app.json5</code> 的 <code>bundleName</code> 定死，比如 <code>com.zhoubf.qingfu</code>。</p>
+<p>我一开始工程包名还是 <code>com.zhoubf.qingfu.complete.local</code>，按它生成了签名材料，后来发版决定用正式包名 <code>com.zhoubf.qingfu</code>，结果 <code>.sign/</code> 下整套材料作废，证书和 Profile 都得去 AGC 重新申请。</p>
+<blockquote>
+<p>包名、Bundle Name、AGC 应用注册名三处必须完全一致。改包名的成本是「重申请证书 + 重申请 Profile」，不是改一行配置。</p>
+</blockquote>
+<h2 id="坑-2放错旧-cer签名直接失败">坑 2：放错旧 <code>.cer</code>，签名直接失败</h2>
+<p>从 AGC 下载了发布证书和 Profile 之后，<code>Sign Hap</code> 仍然失败，报证书与私钥不匹配。</p>
+<p>原因很具体：桌面上那个 <code>myAppPblishCer.cer</code> 是 9 月份申请的旧证书，公钥指纹 <code>2c59c8f0...</code>，而新生成的 p12 公钥指纹是 <code>cd8419ab...</code>。两者不是一对。</p>
+<p>排查方法不用猜，直接比对指纹：</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#6A737D"># 看 p12 公钥指纹</span></span>
+<span class="line"><span style="color:#B392F0">keytool</span><span style="color:#79B8FF"> -list</span><span style="color:#79B8FF"> -v</span><span style="color:#79B8FF"> -keystore</span><span style="color:#9ECBFF"> qingfu-release-2026.p12</span><span style="color:#79B8FF"> -storepass</span><span style="color:#9ECBFF"> '&lt;你的密码&gt;'</span><span style="color:#F97583"> |</span><span style="color:#B392F0"> grep</span><span style="color:#79B8FF"> -i</span><span style="color:#9ECBFF"> "SHA256"</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6A737D"># 看 cer 公钥指纹</span></span>
+<span class="line"><span style="color:#B392F0">openssl</span><span style="color:#9ECBFF"> x509</span><span style="color:#79B8FF"> -in</span><span style="color:#9ECBFF"> qingfuPublishCer.cer</span><span style="color:#79B8FF"> -noout</span><span style="color:#79B8FF"> -pubkey</span><span style="color:#F97583"> |</span><span style="color:#B392F0"> openssl</span><span style="color:#9ECBFF"> pkey</span><span style="color:#79B8FF"> -pubin</span><span style="color:#79B8FF"> -outform</span><span style="color:#9ECBFF"> der</span><span style="color:#F97583"> |</span><span style="color:#B392F0"> openssl</span><span style="color:#9ECBFF"> dgst</span><span style="color:#79B8FF"> -sha256</span></span></code></pre>
+<p>还有个更快的交叉验证：<strong>发布 Profile（.p7b）里内嵌了对应的发布证书</strong>，直接从 p7b 提取叶子证书重建 cer 链，或者干脆回 AGC 重新下载当次申请的完整证书链（3 段：叶子证书 + 华为 CA 中间/根证书）。用 <code>openssl x509 -in xxx.cer -text -noout</code> 看 cer 是不是完整链，只贴一段叶子证书也会在后续校验里出问题。</p>
+<p>生成密钥和 CSR 的命令留档（EC secp256r1 / SHA256withECDSA，有效期 9125 天）：</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#E1E4E8">JAVA_HOME</span><span style="color:#F97583">=</span><span style="color:#9ECBFF">/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home</span><span style="color:#B392F0"> \</span></span>
+<span class="line"><span style="color:#E1E4E8">keytool </span><span style="color:#79B8FF">-genkeypair</span><span style="color:#79B8FF"> -alias</span><span style="color:#9ECBFF"> qingfuRelease</span><span style="color:#79B8FF"> -keyalg</span><span style="color:#9ECBFF"> EC</span><span style="color:#79B8FF"> -groupname</span><span style="color:#9ECBFF"> secp256r1</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -sigalg</span><span style="color:#9ECBFF"> SHA256withECDSA</span><span style="color:#79B8FF"> -validity</span><span style="color:#79B8FF"> 9125</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -keystore</span><span style="color:#9ECBFF"> qingfu-release-2026.p12</span><span style="color:#79B8FF"> -storepass</span><span style="color:#9ECBFF"> '&lt;你的密码&gt;'</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -keypass</span><span style="color:#9ECBFF"> '&lt;你的密码&gt;'</span><span style="color:#79B8FF"> -dname</span><span style="color:#9ECBFF"> "CN=qingfu, O=yourname, C=CN"</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#E1E4E8">JAVA_HOME</span><span style="color:#F97583">=</span><span style="color:#9ECBFF">/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home</span><span style="color:#B392F0"> \</span></span>
+<span class="line"><span style="color:#E1E4E8">keytool </span><span style="color:#79B8FF">-certreq</span><span style="color:#79B8FF"> -alias</span><span style="color:#9ECBFF"> qingfuRelease</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -keystore</span><span style="color:#9ECBFF"> qingfu-release-2026.p12</span><span style="color:#79B8FF"> -storepass</span><span style="color:#9ECBFF"> '&lt;你的密码&gt;'</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -sigalg</span><span style="color:#9ECBFF"> SHA256withECDSA</span><span style="color:#79B8FF"> -file</span><span style="color:#9ECBFF"> qingfu-release-2026.csr</span></span></code></pre>
+<p>私钥 <code>.p12</code> 务必备份，丢了之后同一个应用没法续签。</p>
+<h2 id="坑-3ide-报签名密码为空以及加密串是怎么来的">坑 3：IDE 报「签名密码为空」，以及加密串是怎么来的</h2>
+<p>在 <code>build-profile.json5</code> 里写 <code>signingConfigs</code> 时，密码不能直接填明文。DevEco 把它加密成一串 <code>00000022...</code> 开头的十六进制串，格式大致是 <code>[4B 密文长+16][iv 12B][ct][tag 16B]</code>，底层是 AES-128-GCM + PBKDF2，密钥由官方 <code>DecipherUtil.getKey(materialDir, salt)</code> 生成。</p>
+<p><strong>两个坑点：</strong></p>
+<ol>
+<li>如果 <code>app.signingConfigs</code> 留空数组 <code>[]</code>，而 product 又引用了 <code>signingConfig: "release"</code>，IDE 会报「签名密码为空」；</li>
+<li>加密串<strong>和工程路径绑定</strong>（salt 包含 build-profile 路径），整个工程目录挪到别的位置，旧串直接失效，得让 IDE 重新 Apply 一次生成。</li>
+</ol>
+<p><strong>两条可行路线，选一条：</strong></p>
+<ul>
+<li><strong>路线 A（推荐，让 IDE 管）</strong>：File &gt; Project Structure &gt; Project &gt; Signing Configs → 取消「自动签名」→ 填 Store File / Store Password / Key Alias / Key Password / Sign Alg / Profile File / Certpath File → Apply。IDE 自动把加密串写进 <code>build-profile.json5</code>。</li>
+<li><strong>路线 B（命令行兜底）</strong>：<code>signingConfigs</code> 保持 <code>[]</code>，让 hvigor 只打包不签名，再用 <code>hap-sign-tool.jar</code> 传明文密码手工签：</li>
+</ul>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#6A737D"># 1) 打未签名 HAP</span></span>
+<span class="line"><span style="color:#F97583">export</span><span style="color:#E1E4E8"> JAVA_HOME</span><span style="color:#F97583">=</span><span style="color:#E1E4E8">/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home</span></span>
+<span class="line"><span style="color:#F97583">export</span><span style="color:#E1E4E8"> DEVECO_SDK_HOME</span><span style="color:#F97583">=</span><span style="color:#E1E4E8">/Applications/DevEco-Studio.app/Contents/sdk</span></span>
+<span class="line"><span style="color:#B392F0">/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw</span><span style="color:#9ECBFF"> assembleHap</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  --mode</span><span style="color:#9ECBFF"> module</span><span style="color:#79B8FF"> -p</span><span style="color:#9ECBFF"> product=release</span><span style="color:#79B8FF"> -p</span><span style="color:#9ECBFF"> buildMode=release</span><span style="color:#79B8FF"> --no-daemon</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#6A737D"># 2) 手工签名</span></span>
+<span class="line"><span style="color:#B392F0">java</span><span style="color:#79B8FF"> -jar</span><span style="color:#9ECBFF"> "</span><span style="color:#E1E4E8">$DEVECO_SDK_HOME</span><span style="color:#9ECBFF">/default/openharmony/toolchains/lib/hap-sign-tool.jar"</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#9ECBFF">  sign-app</span><span style="color:#79B8FF"> -mode</span><span style="color:#9ECBFF"> localSign</span><span style="color:#79B8FF"> -keyAlias</span><span style="color:#9ECBFF"> qingfuRelease</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -keyPwd</span><span style="color:#9ECBFF"> '&lt;你的密码&gt;'</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -appCertFile</span><span style="color:#9ECBFF"> '/path/to/qingfuPublishCer.cer'</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -profileFile</span><span style="color:#9ECBFF"> '/path/to/qingfuPublishProfileRelease.p7b'</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -inFile</span><span style="color:#9ECBFF"> entry/build/release/outputs/default/entry-default-unsigned.hap</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -signAlg</span><span style="color:#9ECBFF"> SHA256withECDSA</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -keystoreFile</span><span style="color:#9ECBFF"> '/path/to/qingfu-release-2026.p12'</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -keystorePwd</span><span style="color:#9ECBFF"> '&lt;你的密码&gt;'</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  -outFile</span><span style="color:#9ECBFF"> entry/build/release/outputs/default/entry-default-release-signed.hap</span></span></code></pre>
+<p>看到 <code>Sign Hap success!</code> 即可。签名材料与密码<strong>不要提交进 git</strong>，<code>.sign/</code> 和证书目录都该在 <code>.gitignore</code> 里。</p>
+<blockquote>
+<p>命令行必须导出 <code>JAVA_HOME</code> 和 <code>DEVECO_SDK_HOME</code>，否则 PackageHap / SignHap 会报 <code>Unable to locate Java Runtime</code> 或 <code>00303217</code>。</p>
+</blockquote>
+<h2 id="坑-4profile-写死了版本号本地不校验agc-会拒">坑 4：Profile 写死了版本号，本地不校验、AGC 会拒</h2>
+<p>发布 Profile <code>.p7b</code> 里绑定了 <code>version-name</code> 和 <code>version-code</code>。我申请时填的是 <code>2.0.0 / 2</code>，而 <code>AppScope/app.json5</code> 当时是 <code>1.1.4 / 1000104</code>（后来又升到 <code>1.1.5 / 1000105</code>）。</p>
+<p>签名工具不会拦你，包能打出来、验签也能过，但<strong>上传 AGC 时版本号与 Profile 不一致会被拒</strong>。</p>
+<p>先看 Profile 里到底写的是什么：</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#B392F0">strings</span><span style="color:#9ECBFF"> qingfuPublishProfileRelease.p7b</span><span style="color:#F97583"> |</span><span style="color:#B392F0"> grep</span><span style="color:#79B8FF"> -E</span><span style="color:#9ECBFF"> 'version-name|version-code|bundle-name|type='</span></span></code></pre>
+<p>解法二选一：</p>
+<ul>
+<li>改 <code>AppScope/app.json5</code> 的 <code>versionName</code> / <code>versionCode</code> 去匹配现有 Profile；</li>
+<li>或去 AGC 按当前版本号重新申请 Profile，下载新的 <code>.p7b</code> 替换。</li>
+</ul>
+<p>发布前一定把 <code>app.json5</code>、p7b、AGC 上填的版本号三者对齐。</p>
+<h2 id="坑-5signsign-configjson5-会悄悄覆盖-build-profilejson5">坑 5：<code>.sign/sign-config.json5</code> 会悄悄覆盖 <code>build-profile.json5</code></h2>
+<p>DevEco 有提示：「同名配置以 sign-config.json5 为准」。</p>
+<p>我排查签名一直不生效时发现，<code>.sign/sign-config.json5</code> 里还留着去年失效的调试签名（绑定旧包名 <code>.complete</code>），它直接盖掉了 <code>build-profile.json5</code> 里刚配好的正确配置。</p>
+<p>处理：把 <code>.sign/sign-config.json5</code> 同步成与 <code>build-profile.json5</code> 一致的 default + release 两套配置（改前先备份），或者清空/改名其中的同名配置。改完重新 <code>hvigorw assembleHap</code> 验证。</p>
+<h2 id="坑-6default-自动签名被误配成发布证书手机装不上">坑 6：default 自动签名被误配成发布证书，手机装不上</h2>
+<p>把 <code>build-profile.json5</code> 的 <code>signingConfigs[default]</code> 也写成发布证书（发布 cer + 发布 p7b + 发布 p12）之后，模拟器/真机安装直接失败。</p>
+<p>根因：<strong>发布 Profile 不能装机调试</strong>；调试 Profile 里带设备 UDID 列表，并且包含受限权限的 ACL（比如 <code>USE_FLOAT_BALL</code>）。</p>
+<p>正确做法是两套 material 彻底分开：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>证书 / Profile</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>default</code></td>
+<td>Debug 证书 + Debug Profile（IDE 自动签名生成在 <code>~/.ohos/config/</code>）</td>
+<td>真机调试、装模拟器</td>
+</tr>
+<tr>
+<td><code>release</code></td>
+<td>发布证书 + 发布 Profile（AGC 申请）</td>
+<td>打 <code>.app</code> 上架</td>
+</tr>
+</tbody>
+</table>
+<p>验证方法：解压签名后的 HAP，看内嵌 Profile 的 <code>type</code> 是 <code>debug</code> 还是 <code>release</code>，debug 包应带设备 UDID 列表。</p>
+<h2 id="坑-7upload-product-灰掉有两个完全不同的根因">坑 7：Upload Product 灰掉，有两个完全不同的根因</h2>
+<p>这个坑我前后误判了两次，最后一次是翻 IDE 日志才定位到。</p>
+<p><strong>根因 A：没打 <code>.app</code>，只打了 HAP。</strong></p>
+<p>Upload Product 列表里过滤的是可上架的 <code>.app</code> 包，从来没打过 <code>.app</code> 时列表就是 <code>No data</code>。打发布 APP 包要用 project 级任务，必须显式带 <code>--mode project</code>；module 模式会报 <code>00306054</code>：</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#F97583">export</span><span style="color:#E1E4E8"> JAVA_HOME</span><span style="color:#F97583">=</span><span style="color:#E1E4E8">/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home</span></span>
+<span class="line"><span style="color:#F97583">export</span><span style="color:#E1E4E8"> DEVECO_SDK_HOME</span><span style="color:#F97583">=</span><span style="color:#E1E4E8">/Applications/DevEco-Studio.app/Contents/sdk</span></span>
+<span class="line"><span style="color:#B392F0">/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw</span><span style="color:#9ECBFF"> assembleApp</span><span style="color:#79B8FF"> \</span></span>
+<span class="line"><span style="color:#79B8FF">  --mode</span><span style="color:#9ECBFF"> project</span><span style="color:#79B8FF"> -p</span><span style="color:#9ECBFF"> product=release</span><span style="color:#79B8FF"> -p</span><span style="color:#9ECBFF"> buildMode=release</span><span style="color:#79B8FF"> --no-daemon</span></span></code></pre>
+<p>产物在 <code>build/outputs/release/qingfu-release-signed.app</code>，用 <code>hap-sign-tool verify-app</code> 验签，并解压确认内嵌 Profile 为 <code>type=release</code>、<code>bundle-name</code> 正确。</p>
+<p><strong>根因 B：IDE 内存里的 project model 加载失败成 null。</strong></p>
+<p>如果 <code>.app</code> 已经打出来了，IDE 里 Upload Product 仍然灰、sync 报 <code>Unable to find the default product</code>，去查日志：</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#F97583">~</span><span style="color:#E1E4E8">/Library/Logs/Huawei/DevEcoStudio26.0/idea.log</span></span></code></pre>
+<p>我当时的关键报错是：</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>OhosSyncInvoker - load project data error. Cause:project model is null</span></span>
+<span class="line"><span>ProjectRuntimeOSChecker - Unable to find the default product</span></span>
+<span class="line"><span>UploadProductAction - Project model is null. Disable the upload product.</span></span></code></pre>
+<p>磁盘上的 <code>build-profile.json5</code> 其实是好的（default / release / signingConfigs 都在，命令行打包全部 SUCCESSFUL）。根因是命令行反复改 <code>build-profile.json5</code> 和 <code>sign-config.json5</code> 后，IDE 内存态没同步成功。</p>
+<p>修复：<strong>File &gt; Sync and Refresh Project，或直接重启 IDE</strong> 重建 project model；不要反复点 IDE 签名配置的 Apply 去改写文件。顺带一提，日志里反复出现的 <code>checkResponse is error(200 OK)</code> 是常态噪音，不是这个故障的原因。</p>
+<h2 id="坑-8idebuild-apps打出来的可能是-debug-签名的-app">坑 8：IDE「Build App(s)」打出来的可能是 debug 签名的 .app</h2>
+<p><code>.idea/workspace.xml</code> 里的运行配置写死了：</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8; overflow-x: auto;" tabindex="0" data-language="text"><code><span class="line"><span>--mode project -p product=default assembleApp</span></span></code></pre>
+<p>而 <code>build-profile.json5</code> 里 <code>default</code> product 指向调试签名、<code>release</code> product 指向发布签名。<strong><code>buildMode=release</code> 不会自动切换 product</strong>，所以点在 IDE 里打出来的 <code>qingfu-default-signed.app</code> 用的是 debug 证书，传上去必被拒。</p>
+<p>要么在 IDE 里手动切到 <code>release</code> product 再 Build APP(s)，要么直接用上面那条命令行显式指定 <code>-p product=release -p buildMode=release</code>。</p>
+<h2 id="发版前检查清单">发版前检查清单</h2>
+<p>打完包逐条核对，比事后被 AGC 打回来快得多：</p>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" disabled> <code>AppScope/app.json5</code> 的 <code>bundleName</code> 与 AGC 注册、p7b 完全一致</li>
+<li class="task-list-item"><input type="checkbox" disabled> <code>versionName / versionCode</code> 与发布 Profile <code>.p7b</code> 里的值一致</li>
+<li class="task-list-item"><input type="checkbox" disabled> <code>.cer</code> 叶子证书公钥指纹与 <code>.p12 / .csr</code> 一致，且是完整证书链</li>
+<li class="task-list-item"><input type="checkbox" disabled> <code>default</code> 用 Debug 材料、<code>release</code> 用发布材料，两套不混</li>
+<li class="task-list-item"><input type="checkbox" disabled> <code>.sign/sign-config.json5</code> 无同名旧配置覆盖 <code>build-profile.json5</code></li>
+<li class="task-list-item"><input type="checkbox" disabled> 命令行带 <code>JAVA_HOME</code>、<code>DEVECO_SDK_HOME</code>、<code>--mode project</code>（打 APP 时）</li>
+<li class="task-list-item"><input type="checkbox" disabled> <code>hap-sign-tool verify-app</code> 验签通过，解压 <code>.app</code> 确认 Profile <code>type=release</code></li>
+<li class="task-list-item"><input type="checkbox" disabled> 私钥 <code>.p12</code> 与密码串不进 git</li>
+</ul>
+<h2 id="最后一句">最后一句</h2>
+<p>鸿蒙签名难的不是技术深度，是<strong>配置散落在 IDE、<code>.idea/</code>、<code>build-profile.json5</code>、<code>.sign/</code>、<code>~/.ohos/config/</code> 和 AGC 六处</strong>，任何一处不同步都会以「密码为空」「按钮灰掉」「装不上」这种含糊报错冒出来。</p>
+<p>按上面这条链路从上到下核对一遍，基本能把两天压缩到两小时。如果你也卡在某一步，把报错原文和 Profile 里的 <code>bundle-name / version-name / type</code> 贴出来，顺着这张表对，通常一眼就能定位到是哪一层没对齐。</p>
+</article></main><footer><span>© 2026 alreadyRight</span></footer></body></html>
